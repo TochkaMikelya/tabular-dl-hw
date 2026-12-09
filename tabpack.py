@@ -6,7 +6,26 @@ from tabpackage.nn import BufferPack, NumericalFeatureEmbeddingsPack, ParameterP
 
 def piecewise_linear_encoding(x, w, b, single_bin_mask):
     """[..., B, F] -> [..., B, F, T]. Keep extrapolating tails (both for a single bin)."""
-    
+    x = x[..., None]
+    w = w[..., None, :, :]
+    b = b[..., None, :, :]
+    map_with_linear = w*x + b
+
+    row1 = map_with_linear[..., :1]
+    row1 = row1.clamp_max(1)
+
+    row1_to_last = map_with_linear[..., 1:-1]
+    row1_to_last = row1_to_last.clamp_max(1).clamp_min(0)
+
+    row_last = map_with_linear[..., -1:]
+    mask = single_bin_mask[..., None, :, None] # (k, 1, f, 1)
+    row_last = torch.where(mask, row_last, row_last.clamp_min(0))
+    encoding = torch.cat([
+        row1,
+        row1_to_last,
+        row_last
+    ], dim=-1)
+    return encoding
     # raise NotImplementedError("TODO: piecewise_linear_encoding")
 
 
@@ -68,7 +87,59 @@ class PiecewiseLinearEmbeddingsPack(NumericalFeatureEmbeddingsPack):
         # Initialize linear_weight, linear_bias, encoding_weight (ParameterPack)
         # and output_mask (BufferPack). Shapes and initialization: README, part 2.
 
-        raise NotImplementedError("TODO: initialize PiecewiseLinearEmbeddingsPack")
+        self.n_features = n_features
+        self.d_embedding = d_embedding
+        self.max_d_embedding = max_d_embedding
+        self.pack_size_ = pack_size
+        self.bin_edges = bin_edges
+        self.max_bins = max_bins
+
+        w_encoding_coeffs = []
+        b_encoding_coeffs = []
+        mask_encoding_coeffs = []
+
+        for index in range(self.pack_size_):
+            cur_coeffs = encoding_coefficients(self.bin_edges[index], max_bins)
+            #(w, b, mask)
+            w_encoding_coeffs.append(cur_coeffs[0])
+            b_encoding_coeffs.append(cur_coeffs[1])
+            mask_encoding_coeffs.append(cur_coeffs[2])
+
+        w_encoding_coeffs = torch.stack(w_encoding_coeffs)
+        b_encoding_coeffs = torch.stack(b_encoding_coeffs)
+        mask_encoding_coeffs = torch.stack(mask_encoding_coeffs)
+        
+        # print("w shapes:: ", w_encoding_coeffs.shape)
+        # print("b_shapes:: ", b_encoding_coeffs.shape)
+        # print("mask shapes:: ", mask_encoding_coeffs.shape)
+
+        self.w = BufferPack(w_encoding_coeffs)
+        self.b = BufferPack(b_encoding_coeffs)
+        self.single_bin_mask = BufferPack(mask_encoding_coeffs)
+
+        d_emb = torch.tensor(d_embedding, dtype=torch.float32)[:, None] # (K, 1)
+        mask = torch.zeros(self.pack_size_, self.max_d_embedding, dtype=torch.bool)
+
+        for index, d_index in enumerate(self.d_embedding):
+            mask[index, : d_index] = True
+        self.output_mask = BufferPack(mask)
+
+        K = self.pack_size_
+        F = self.n_features
+        T = self.max_bins
+        D = self.max_d_embedding
+
+        max_min = 1.0 / d_emb.sqrt()
+        max_min = max_min.reshape(-1, 1, 1)
+
+        linear_weight = torch.empty(K, F, D).uniform_(-1, 1) * max_min
+        linear_bias = torch.empty(K, F, D).uniform_(-1, 1) * max_min
+        self.linear_weight = ParameterPack(linear_weight)
+        self.linear_bias = ParameterPack(linear_bias)
+
+        self.encoding_weight = ParameterPack(torch.zeros(K, F, T, D))
+
+        # raise NotImplementedError("TODO: initialize PiecewiseLinearEmbeddingsPack")
 
     @property
     def pack_size(self):
@@ -80,4 +151,32 @@ class PiecewiseLinearEmbeddingsPack(NumericalFeatureEmbeddingsPack):
 
     def forward(self, x, pack_idx=None):
         # Add the raw-value embedding and the encoding correction, then mask output channels.
-        raise NotImplementedError("TODO: forward")
+        w = self.w
+        b = self.b
+        single_bin_mask = self.single_bin_mask
+        linear_weight = self.linear_weight
+        linear_bias = self.linear_bias
+        encoding_weight = self.encoding_weight
+        output_mask = self.output_mask
+
+        if pack_idx is not None:
+            w = w[pack_idx]
+            b = b[pack_idx]
+            single_bin_mask = single_bin_mask[pack_idx]
+            linear_weight = linear_weight[pack_idx]
+            linear_bias = linear_bias[pack_idx]
+            encoding_weight = encoding_weight[pack_idx]
+            output_mask = output_mask[pack_idx]
+
+        e_x = piecewise_linear_encoding(x, w, b, single_bin_mask)
+
+        lin = x[..., None] * linear_weight[:, None] + linear_bias[:, None]
+
+        # (K, B, F, T, D) => (K, B, F, D)
+        enc_out = (e_x[..., None] * encoding_weight[:, None]).sum(dim=-2)
+
+        # (K,B,F,D)
+        z = (lin + enc_out) * output_mask[:, None, None, :]
+        # print("z shape: ", z.shape)
+        return z
+        # raise NotImplementedError("TODO: forwad")
