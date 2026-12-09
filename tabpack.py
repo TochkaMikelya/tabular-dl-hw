@@ -6,7 +6,8 @@ from tabpackage.nn import BufferPack, NumericalFeatureEmbeddingsPack, ParameterP
 
 def piecewise_linear_encoding(x, w, b, single_bin_mask):
     """[..., B, F] -> [..., B, F, T]. Keep extrapolating tails (both for a single bin)."""
-    raise NotImplementedError("TODO: piecewise_linear_encoding")
+    
+    # raise NotImplementedError("TODO: piecewise_linear_encoding")
 
 
 def encoding_coefficients(bin_edges, max_bins):
@@ -15,8 +16,26 @@ def encoding_coefficients(bin_edges, max_bins):
     Return w and b of shape (n_features, max_bins) and a boolean
     single-bin mask of shape (n_features,). Store the last interval at -1.
     """
+    F = len(bin_edges)
+    W = torch.zeros((F, max_bins),dtype=bin_edges[0].dtype)
+    b = torch.zeros((F, max_bins),dtype=bin_edges[0].dtype)
+    single = torch.zeros(F, dtype=torch.bool)
 
-    raise NotImplementedError("TODO: encoding_coefficients")
+    for index_feat, cur_feat in enumerate(bin_edges):
+        left_bounds = cur_feat[:-1]
+        right_bounds = cur_feat[1:]
+        delta = right_bounds - left_bounds
+        W_cur = 1 / (delta)
+        b_cur = -left_bounds / (delta)
+        replace_size = left_bounds.shape[0]
+        W[index_feat, :replace_size - 1] = W_cur[:replace_size - 1]
+        b[index_feat, :replace_size - 1] = b_cur[:replace_size - 1]
+        W[index_feat, -1] = W_cur[-1]
+        b[index_feat, -1] = b_cur[-1]
+        if replace_size == 1:
+            single[index_feat] = True
+
+    return W, b, single
 
 
 class PiecewiseLinearEmbeddingsPack(NumericalFeatureEmbeddingsPack):
