@@ -9,17 +9,19 @@ def piecewise_linear_encoding(x, w, b, single_bin_mask):
     x = x[..., None]
     w = w[..., None, :, :]
     b = b[..., None, :, :]
-    map_with_linear = w*x + b
+    # map_with_linear = w*x + b # CUDA oom
+    map_with_linear = torch.addcmul(b, w, x)
 
     row1 = map_with_linear[..., :1]
     row1 = row1.clamp_max(1)
 
     row1_to_last = map_with_linear[..., 1:-1]
-    row1_to_last = row1_to_last.clamp_max(1).clamp_min(0)
+    row1_to_last = row1_to_last.clamp(0, 1)
 
     row_last = map_with_linear[..., -1:]
     mask = single_bin_mask[..., None, :, None] # (k, 1, f, 1)
     row_last = torch.where(mask, row_last, row_last.clamp_min(0))
+    del map_with_linear
     encoding = torch.cat([
         row1,
         row1_to_last,
@@ -173,7 +175,12 @@ class PiecewiseLinearEmbeddingsPack(NumericalFeatureEmbeddingsPack):
         lin = x[..., None] * linear_weight[:, None] + linear_bias[:, None]
 
         # (K, B, F, T, D) => (K, B, F, D)
-        enc_out = (e_x[..., None] * encoding_weight[:, None]).sum(dim=-2)
+        # enc_out = (e_x[..., None] * encoding_weight[:, None]).sum(dim=-2) # => CUDA out of memory
+        e_x = e_x.permute(0, 2, 1, 3)
+        
+        enc_out = e_x @ encoding_weight
+        del e_x
+        enc_out = enc_out.permute(0, 2, 1, 3)
 
         # (K,B,F,D)
         z = (lin + enc_out) * output_mask[:, None, None, :]
