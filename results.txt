@@ -1,0 +1,7 @@
+dataset | model | metric | val | test | time_s | device
+california | tabpack-cosine | rmse | 0.42398 | 0.41029 | 140.2 | NVIDIA GeForce RTX 3050 Ti Laptop GPU
+california | tabpack-ple | rmse | 0.43162 | 0.42362 | 184.5 | NVIDIA GeForce RTX 3050 Ti Laptop GPU
+california | kumo-medium | rmse | 0.38759 | 0.36778 | 40.4 | NVIDIA GeForce RTX 3050 Ti Laptop GPU
+otto | tabpack-cosine | cross-entropy | 0.45614 | 0.45259 | 855.6 | NVIDIA GeForce RTX 3050 Ti Laptop GPU
+otto | tabpack-ple | cross-entropy | 0.44767 | 0.44560 | 1821.9 | Tesla T4
+otto | kumo-medium | cross-entropy | 0.40854 | 0.39861 | 365.4 | Tesla T4
